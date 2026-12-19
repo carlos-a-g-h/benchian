@@ -1,0 +1,39 @@
+# Mirror, Suite, and variant
+
+variant:minbase
+suite:trixie
+mirror:https://deb.debian.org/debian
+
+# Packages (Group 1)
+
+linux-image-amd64
+live-boot
+live-boot-initramfs-tools
+network-manager
+squashfs-tools
+tzdata
+locales
+procps
+psmisc
+pciutils
+usbutils
+
+# Packages (Group 2)
+
+hx
+neovim
+vim
+tcpdump
+squid
+opennds
+network-manager
+hostapd
+vsftpd
+dnsmasq
+iw
+iproute2
+
+# NOTE: Repeated packages get ignored. In the case of group 2, network-manager is not picked up again
+
+# lines starting with hashtags are comments btw
+

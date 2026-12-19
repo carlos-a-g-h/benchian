@@ -1,0 +1,279 @@
+#!/usr/bin/python3
+
+from datetime import datetime as Datetime,timezone as Timezone
+from pathlib import Path
+from typing import Optional,Union
+from subprocess import run as sub_run,CompletedProcess
+
+_INPUT_DEBOOTSTRAP="input.debootstrap.txt"
+_INPUT_DEBOOTSTRAP_INCLUDE="input.debootstrap.include.txt"
+
+def util_fixstring(
+		data_raw:Union[Optional[str],bytes],
+		encoding:str="utf-8"
+	)->Optional[str]:
+
+	if data_raw is None:
+		return None
+
+	data:Optional[str]=None
+	is_bytes=isinstance(data_raw,bytes)
+	if is_bytes:
+		data=data_raw.decode(
+			encoding,
+			errors="surrogateescape"
+		)
+	if not is_bytes:
+		data=data_raw.strip()
+
+	if len(data)==0:
+		return None
+
+	return data
+
+def util_subproc(
+		command:list,
+		verbose:bool=False,
+		test:bool=False,
+		encoding:Optional[str]=None
+	)->Union[bool,tuple]:
+
+	print("\nRUN:",command)
+	if test:
+		print(
+			"NOT RUNNING THE COMMAND,"
+			" JUST PRINTING IT"
+		)
+		return False
+
+	proc:CompletedProcess=sub_run(
+		command,
+		capture_output=True,
+		encoding=encoding
+	)
+	result_code=proc.returncode
+	result_stdout:Optional[str]=util_fixstring(
+		proc.stdout
+	)
+	result_stderr:Optional[str]=util_fixstring(
+		proc.stderr
+	)
+
+	ok=(result_code==0)
+
+	if ok and verbose:
+		if result_stdout is not None:
+			print("STDOUT {")
+			print(result_stdout)
+			print("} STDOUT")
+
+	if not ok:
+		if result_stdout is not None:
+			print("STDOUT {")
+			print(result_stdout)
+			print("} STDOUT")
+		if result_stderr is not None:
+			print("STDERR {")
+			print(result_stderr)
+			print("} STDERR")
+
+	return (
+		result_code,
+		result_stdout,
+		result_stderr
+	)
+
+def init_debootstrap_get_param(
+		path_bdir:Path,
+		param:str,
+		debug:bool=False
+	)->Optional[str]:
+
+	fpath_in=path_bdir.joinpath(_INPUT_DEBOOTSTRAP)
+	if not fpath_in.is_file():
+		raise FileNotFoundError(
+			"Missing:"
+			f" {_INPUT_DEBOOTSTRAP}"
+		)
+
+	prefix=f"{param}:"
+	prefix_len=len(prefix)
+
+	result:Optional[str]=None
+
+	with open(fpath_in,"r") as f:
+		for line in f.readlines():
+			line_ok=line.strip()
+			if len(line_ok)==0:
+				continue
+			if line_ok.startswith("#"):
+				continue
+			if not line_ok.startswith(prefix):
+				continue
+			result=line_ok[prefix_len:].strip()
+
+	if debug:
+		print(
+			f"debootstrap.args.{param}:",
+			result
+		)
+
+	return result
+
+def init_debootstrap_get_packages(
+		path_bdir:Path,
+		as_list:bool=False,
+		debug:bool=False,
+	)->Union[Optional[str],list]:
+
+	fpath_in=path_bdir.joinpath(_INPUT_DEBOOTSTRAP)
+	if not fpath_in.is_file():
+		fpath_in=path_bdir.joinpath(_INPUT_DEBOOTSTRAP_INCLUDE)
+	if not fpath_in.is_file():
+		raise FileNotFoundError(
+			"Missing:"
+			f" {_INPUT_DEBOOTSTRAP}"
+			f" or {_INPUT_DEBOOTSTRAP_INCLUDE}"
+		)
+
+	inc_lst=[]
+	include=""
+
+	with open(fpath_in,"r") as f:
+		for line in f.readlines():
+			line_ok=line.strip()
+			if len(line_ok)==0:
+				continue
+			if line_ok.startswith("#"):
+				continue
+			if ":" in line_ok:
+				continue
+			if " " in line_ok:
+				continue
+			if ")" in line_ok:
+				continue
+			if "(" in line_ok:
+				continue
+			if "[" in line_ok:
+				continue
+			if "]" in line_ok:
+				continue
+			if "," in line_ok:
+				continue
+			if ";" in line_ok:
+				continue
+			if line_ok in inc_lst:
+				continue
+			inc_lst.append(line_ok)
+			if not len(include)==0:
+				include=f"{include},{line_ok}"
+				continue
+
+			include=f"{include}{line_ok}"
+
+	if as_list:
+		return inc_lst
+
+	if len(include)==0:
+		return None
+
+	if debug:
+		print(
+			"deboostrap.include:",
+			include
+		)
+
+	return include
+
+def step_debootstrap(
+		path_bdir:Path,
+		arg_mirror:str,
+		arg_suite:str,
+		arg_variant:str,
+		arg_include:str,
+		opt_no_check_gpg:bool=False,
+		debug:bool=False
+	):
+
+	path_target=path_bdir.joinpath("build")
+
+	path_cachedir=path_bdir.joinpath("cache")
+	path_cachedir.mkdir(exist_ok=True,parents=True)
+
+	command=["debootstrap"]
+
+	if opt_no_check_gpg:
+		command.append("--no-check-gpg")
+
+	command.extend([
+		f"--cache-dir={str(path_cachedir)}",
+		f"--variant={arg_variant}",
+		f"--include={arg_include}",
+		arg_suite,
+		str(path_target),
+		arg_mirror
+	])
+
+	result=util_subproc(
+		command,
+		verbose=True,
+	)
+
+	now:Datetime=Datetime.now(Timezone.utc)
+	pfx=f"debootstrap_{now.year}-{now.month}-{now.day}-{now.hour}-{now.minute}"
+
+	if result[1] is not None:
+		logfname=f"{pfx}.stdout.log"
+		path_log=path_bdir.joinpath("logs",logfname)
+		path_log.parent.mkdir(exist_ok=True,parents=True)
+		path_log.write_text(result[1])
+
+	if result[2] is not None:
+		logfname=f"{pfx}.stderr.log"
+		path_log=path_bdir.joinpath("logs",logfname)
+		path_log.parent.mkdir(exist_ok=True,parents=True)
+		path_log.write_text(result[1])
+
+	if not result[0]==0:
+		return False
+
+	return True
+
+if __name__=="__main__":
+
+	from sys import argv as sys_argv
+
+	basedir:Path=Path(sys_argv[0]).parent.resolve()
+
+	verbose=True
+	do_not_check_gpg_keys=False
+
+	debootstrap_variant=init_debootstrap_get_param(
+		basedir,"variant",
+		debug=verbose
+	)
+	debootstrap_mirror=init_debootstrap_get_param(
+		basedir,"mirror",
+		debug=verbose
+	)
+	debootstrap_suite=init_debootstrap_get_param(
+		basedir,"suite",
+		debug=verbose
+	)
+	debootstrap_include=init_debootstrap_get_packages(
+		basedir,
+		debug=verbose
+	)
+	if not step_debootstrap(
+			basedir,
+			debootstrap_mirror,
+			debootstrap_suite,
+			debootstrap_variant,
+			debootstrap_include,
+			opt_no_check_gpg=do_not_check_gpg_keys,
+			debug=verbose
+		):
+		print("FAILED!")
+		exit(0)
+
+	print("ALL GOOD")
