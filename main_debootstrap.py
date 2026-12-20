@@ -272,8 +272,9 @@ def step_debootstrap(
 		arg_include:Optional[str]=None,
 		arg_exclude:Optional[str]=None,
 		opt_no_check_gpg:bool=False,
+		opt_write_script:bool=False,
 		debug:bool=False
-	):
+	)->Union[bool,Path]:
 
 	path_target=path_bdir.joinpath("build")
 
@@ -286,7 +287,7 @@ def step_debootstrap(
 		command.append("--no-check-gpg")
 
 	command.extend([
-		f"--cache-dir={str(path_cachedir)}",
+		f"--cache-dir=\"{str(path_cachedir)}\"",
 		f"--variant={arg_variant}",
 	])
 
@@ -296,11 +297,35 @@ def step_debootstrap(
 	if arg_exclude is not None:
 		command.append(f"--exclude={arg_exclude}")
 
-	command.extend([
-		arg_suite,
-		str(path_target),
-		arg_mirror
-	])
+	if write_script_only:
+		command.extend([
+			arg_suite,
+			f"\"{str(path_target)}\"",
+			f"\"{arg_mirror}\""
+		])
+
+	if not write_script_only:
+		command.extend([
+			arg_suite,
+			str(path_target),
+			arg_mirror
+		])
+
+	if opt_write_script:
+
+		# path_script=path_bdir.joinpath("scripts",f"{pfx}.sh")
+		path_script=path_bdir.joinpath("scripts","debootstrap.sh")
+		path_script.parent.mkdir(exist_ok=True)
+
+		with open(path_script,"wt") as f:
+			f.write("#!/usr/bin/python3\n\n")
+			command_str=""
+			for part in command:
+				command_str=f"{command_str} {part}"
+
+			f.write(f"{command_str.strip()}\n")
+
+		return path_script
 
 	result=util_subproc(
 		command,
@@ -331,42 +356,58 @@ if __name__=="__main__":
 
 	from sys import argv as sys_argv
 
-	basedir:Path=Path(sys_argv[0]).parent.resolve()
-
 	verbose=True
 	do_not_check_gpg_keys=False
+	write_script_only=True
+
+	basedir:Path=Path(sys_argv[0]).parent.resolve()
+
+	projdir:Optional[Path]=None
+	if len(sys_argv)==2:
+		projdir=Path(sys_argv[1]).resolve()
+		projdir.mkdir(exist_ok=True)
+	if projdir is None:
+		projdir=basedir
 
 	debootstrap_variant=init_debootstrap_get_param(
-		basedir,"variant",
+		projdir,"variant",
 		debug=verbose
 	)
 	debootstrap_mirror=init_debootstrap_get_param(
-		basedir,"mirror",
+		projdir,"mirror",
 		debug=verbose
 	)
 	debootstrap_suite=init_debootstrap_get_param(
-		basedir,"suite",
+		projdir,"suite",
 		debug=verbose
 	)
 	debootstrap_include=init_debootstrap_get_incpkgs(
-		basedir,
+		projdir,
 		debug=verbose
 	)
 	debootstrap_exclude=init_debootstrap_get_excpkgs(
-		basedir,
+		projdir,
 		debug=verbose
 	)
-	if not step_debootstrap(
-			basedir,
-			debootstrap_mirror,
-			debootstrap_suite,
-			debootstrap_variant,
-			arg_include=debootstrap_include,
-			arg_exclude=debootstrap_exclude,
-			opt_no_check_gpg=do_not_check_gpg_keys,
-			debug=verbose
-		):
-		print("FAILED!")
+	result:Union[bool,Path]=step_debootstrap(
+		projdir,
+		debootstrap_mirror,
+		debootstrap_suite,
+		debootstrap_variant,
+		arg_include=debootstrap_include,
+		arg_exclude=debootstrap_exclude,
+		opt_no_check_gpg=do_not_check_gpg_keys,
+		opt_write_script=write_script_only,
+		debug=verbose
+	)
+	if write_script_only:
+
+		print("GENERATED_SCRIPT",str(result))
+
 		exit(0)
+
+	if not result:
+		print("FAILED!")
+		exit(1)
 
 	print("ALL GOOD")
