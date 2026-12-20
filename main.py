@@ -7,6 +7,7 @@ from subprocess import run as sub_run,CompletedProcess
 
 _INPUT_DEBOOTSTRAP="input.debootstrap.txt"
 _INPUT_DEBOOTSTRAP_INCLUDE="input.debootstrap.include.txt"
+_INPUT_DEBOOTSTRAP_EXCLUDE="input.debootstrap.exclude.txt"
 
 def util_fixstring(
 		data_raw:Union[Optional[str],bytes],
@@ -89,6 +90,8 @@ def init_debootstrap_get_param(
 		debug:bool=False
 	)->Optional[str]:
 
+	# Grabs a specific parameter from the config file
+
 	fpath_in=path_bdir.joinpath(_INPUT_DEBOOTSTRAP)
 	if not fpath_in.is_file():
 		raise FileNotFoundError(
@@ -120,21 +123,29 @@ def init_debootstrap_get_param(
 
 	return result
 
-def init_debootstrap_get_packages(
+def init_debootstrap_get_incpkgs(
 		path_bdir:Path,
 		as_list:bool=False,
 		debug:bool=False,
 	)->Union[Optional[str],list]:
 
-	fpath_in=path_bdir.joinpath(_INPUT_DEBOOTSTRAP)
+	# Grabs a custom list of packages to include
+
+	# NOTE:
+	# For simplicity, the included packages can be listed in the main config file
+
+	fpath_in=path_bdir.joinpath(_INPUT_DEBOOTSTRAP_INCLUDE)
 	if not fpath_in.is_file():
-		fpath_in=path_bdir.joinpath(_INPUT_DEBOOTSTRAP_INCLUDE)
+		fpath_in=path_bdir.joinpath(_INPUT_DEBOOTSTRAP)
 	if not fpath_in.is_file():
-		raise FileNotFoundError(
-			"Missing:"
-			f" {_INPUT_DEBOOTSTRAP}"
-			f" or {_INPUT_DEBOOTSTRAP_INCLUDE}"
-		)
+		if as_list:
+			return []
+		return None
+		# raise FileNotFoundError(
+		# 	"Missing:"
+		# 	f" {_INPUT_DEBOOTSTRAP}"
+		# 	f" or {_INPUT_DEBOOTSTRAP_INCLUDE}"
+		# )
 
 	inc_lst=[]
 	include=""
@@ -185,12 +196,81 @@ def init_debootstrap_get_packages(
 
 	return include
 
+def init_debootstrap_get_excpkgs(
+		path_bdir:Path,
+		as_list:bool=False,
+		debug:bool=False,
+	)->Union[Optional[str],list]:
+
+	# Grabs a custom list of packages to exclude
+
+	# NOTE:
+	# Excluding packages is not exactly the norm unless there is an issue,
+	# therefore, a sepparate file is used for excluding and NEVER the main cfg
+	# file
+
+	fpath_in=path_bdir.joinpath(_INPUT_DEBOOTSTRAP_EXCLUDE)
+	if not fpath_in.is_file():
+		if as_list:
+			return []
+		return None
+
+	exc_lst=[]
+	exclude=""
+
+	with open(fpath_in,"r") as f:
+		for line in f.readlines():
+			line_ok=line.strip()
+			if len(line_ok)==0:
+				continue
+			if line_ok.startswith("#"):
+				continue
+			if ":" in line_ok:
+				continue
+			if " " in line_ok:
+				continue
+			if ")" in line_ok:
+				continue
+			if "(" in line_ok:
+				continue
+			if "[" in line_ok:
+				continue
+			if "]" in line_ok:
+				continue
+			if "," in line_ok:
+				continue
+			if ";" in line_ok:
+				continue
+			if line_ok in exc_lst:
+				continue
+			exc_lst.append(line_ok)
+			if not len(exclude)==0:
+				exclude=f"{exclude},{line_ok}"
+				continue
+
+			exclude=f"{exclude}{line_ok}"
+
+	if as_list:
+		return exc_lst
+
+	if len(exclude)==0:
+		return None
+
+	if debug:
+		print(
+			"deboostrap.exclude:",
+			exclude
+		)
+
+	return exclude
+
 def step_debootstrap(
 		path_bdir:Path,
 		arg_mirror:str,
 		arg_suite:str,
 		arg_variant:str,
-		arg_include:str,
+		arg_include:Optional[str]=None,
+		arg_exclude:Optional[str]=None,
 		opt_no_check_gpg:bool=False,
 		debug:bool=False
 	):
@@ -208,7 +288,15 @@ def step_debootstrap(
 	command.extend([
 		f"--cache-dir={str(path_cachedir)}",
 		f"--variant={arg_variant}",
-		f"--include={arg_include}",
+	])
+
+	if arg_include is not None:
+		command.append(f"--include={arg_include}")
+
+	if arg_exclude is not None:
+		command.append(f"--exclude={arg_exclude}")
+
+	command.extend([
 		arg_suite,
 		str(path_target),
 		arg_mirror
@@ -260,7 +348,11 @@ if __name__=="__main__":
 		basedir,"suite",
 		debug=verbose
 	)
-	debootstrap_include=init_debootstrap_get_packages(
+	debootstrap_include=init_debootstrap_get_incpkgs(
+		basedir,
+		debug=verbose
+	)
+	debootstrap_exclude=init_debootstrap_get_excpkgs(
 		basedir,
 		debug=verbose
 	)
@@ -269,7 +361,8 @@ if __name__=="__main__":
 			debootstrap_mirror,
 			debootstrap_suite,
 			debootstrap_variant,
-			debootstrap_include,
+			arg_include=debootstrap_include,
+			arg_exclude=debootstrap_exclude,
 			opt_no_check_gpg=do_not_check_gpg_keys,
 			debug=verbose
 		):
